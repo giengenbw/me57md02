@@ -1,49 +1,51 @@
-"""首次运行校准工具。"""
+"""带中文 GUI 的 SAP Material 自动化入口。"""
 from __future__ import annotations
-import json,time
-from datetime import datetime
+import logging,sys,threading,tkinter as tk
 from pathlib import Path
-import keyboard,pyautogui
-from monitor_helper import enable_dpi_awareness,enumerate_monitors,layout_signature,print_monitors,monitor_at
-from window_helper import find_window,activate_window
+from tkinter import messagebox
+from monitor_helper import enable_dpi_awareness,enumerate_monitors,print_monitors
+from safety_helper import SafetyController,StopRequested,configure_pyautogui
+from sap_automation import AppConfig,SAPAutomation
+BASE=Path(__file__).resolve().parent
 
-BASE=Path(__file__).resolve().parent; CONFIG=BASE/'config.json'
-def wait_f8(prompt:str)->tuple[int,int]:
-    """提示用户移动鼠标并按 F8，返回桌面坐标。"""
-    print('\n'+prompt+'\n把鼠标放好后按 F8；按 Esc 取消。')
-    while True:
-        if keyboard.is_pressed('esc'): raise KeyboardInterrupt
-        if keyboard.is_pressed('f8'):
-            p=pyautogui.position(); time.sleep(.5); print('已记录:',p); return int(p.x),int(p.y)
-        time.sleep(.05)
-def rel(p,r): return [p[0]-r.left,p[1]-r.top]
+def setup_logging(path:Path):
+    path.mkdir(parents=True,exist_ok=True)
+    logging.basicConfig(level=logging.INFO,format='%(asctime)s | %(levelname)s | %(message)s',handlers=[logging.FileHandler(path/'automation.log',encoding='utf-8'),logging.StreamHandler(sys.stdout)])
+class App(tk.Tk):
+    def __init__(self,cfg):
+        super().__init__(); self.cfg=cfg; self.s=SafetyController(); self.worker=None
+        self.title('SAP Material 安全自动化'); self.geometry('620x470'); self.protocol('WM_DELETE_WINDOW',self.close)
+        self.vars={k:tk.StringVar(value=v) for k,v in {'mode':'Dry-run' if cfg.dry_run else '正式运行','position':'-','material':'-','step':'等待开始','done':'0','ok':'0','failed':'0','state':'就绪'}.items()}
+        for i,(label,key) in enumerate([('当前模式','mode'),('当前 Position','position'),('当前 Material','material'),('当前步骤','step'),('已完成','done'),('成功','ok'),('失败','failed'),('当前状态','state')]):
+            tk.Label(self,text=label,font=('Microsoft YaHei UI',10,'bold')).grid(row=i,column=0,sticky='w',padx=18,pady=6); tk.Label(self,textvariable=self.vars[key],anchor='w').grid(row=i,column=1,sticky='w')
+        bar=tk.Frame(self); bar.grid(row=9,column=0,columnspan=2,pady=18)
+        tk.Button(bar,text='开始',width=10,command=self.start).pack(side='left',padx=5)
+        tk.Button(bar,text='暂停',width=10,command=self.s.pause).pack(side='left',padx=5)
+        tk.Button(bar,text='继续',width=10,command=self.s.resume).pack(side='left',padx=5)
+        tk.Button(bar,text='紧急停止',width=14,bg='#c62828',fg='white',font=('Microsoft YaHei UI',11,'bold'),command=self.s.stop).pack(side='left',padx=8)
+        tk.Label(self,text='请先在测试环境或无业务影响的场景中验证。\n本程序通过模拟鼠标和键盘操作 SAP，错误的坐标、窗口状态或页面延迟可能导致误操作。\n运行期间请保持人工监督。',fg='#9b1c1c',justify='left',wraplength=570).grid(row=10,column=0,columnspan=2,padx=18,sticky='w')
+    def update_status(self,**kw):
+        def apply():
+            for k,v in kw.items():
+                if k in self.vars:self.vars[k].set(str(v))
+        self.after(0,apply)
+    def start(self):
+        if self.worker and self.worker.is_alive(): return
+        if not self.cfg.dry_run and not messagebox.askyesno('风险确认','正式运行会点击、粘贴并按 Enter。确认已在测试环境验证并全程监督？'): return
+        self.worker=threading.Thread(target=self.run_job,daemon=True); self.worker.start()
+    def run_job(self):
+        try:
+            self.s.start_hotkeys(); self.update_status(state='倒计时')
+            self.s.countdown(self.cfg.countdown_seconds,lambda x:self.update_status(step=x))
+            SAPAutomation(self.cfg,self.s,self.update_status).run(); messagebox.showinfo('完成','处理完成，请查看日志和 CSV 报告。')
+        except StopRequested as e: self.update_status(state='已紧急停止',step=str(e))
+        except Exception as e: logging.exception('运行停止'); self.update_status(state='失败',step=str(e)); messagebox.showerror('已安全停止',str(e))
+        finally: self.s.close()
+    def close(self): self.s.stop(); self.s.close(); self.destroy()
 def main():
-    enable_dpi_awareness(); print('=== SAP 自动化校准 ==='); mons=enumerate_monitors(); print_monitors(mons)
-    data=json.loads(CONFIG.read_text(encoding='utf-8'))
-    print('\n请打开源页面并保持可见。')
-    sw=find_window(data['source_window_keywords']); sr=activate_window(sw)
-    p10=wait_f8('标记 Position 10 的 Position 单元格中心')
-    m10=wait_f8('标记 Position 10 的 Material 单元格中心')
-    p20=wait_f8('标记 Position 20 的 Position 单元格中心')
-    source_tab=wait_f8('标记源页面标签中心；若为独立窗口，也请在窗口标签/标题区选安全位置')
-    print('\n请切换并打开目标页面。')
-    keys=data['source_window_keywords'] if data.get('same_window_tabs') else data['target_window_keywords']
-    tw=find_window(keys); tr=activate_window(tw)
-    target_material=wait_f8('标记目标 Material 输入框中心')
-    back=wait_f8('标记 SAP Logo 左侧返回箭头中心，务必不要标记 Logo')
-    target_tab=wait_f8('标记目标页面标签中心；独立窗口可在标题区选安全位置')
-    data['coordinates']={'position10':rel(p10,sr),'material10':rel(m10,sr),'position20':rel(p20,sr),'source_tab':rel(source_tab,sr),'target_material':rel(target_material,tr),'back_button':rel(back,tr),'target_tab':rel(target_tab,tr)}
-    mon=monitor_at(*p10,mons)
-    data['calibration']={'row_height':p20[1]-p10[1],'timestamp':datetime.now().astimezone().isoformat(timespec='seconds'),'source_window_rect':[sr.left,sr.top,sr.width,sr.height],'target_window_rect':[tr.left,tr.top,tr.width,tr.height],'source_monitor_index':mon.index if mon else None,'monitor_layout':layout_signature(mons),'dpi_awareness':'enabled','user_confirmed':False}
-    CONFIG.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
-    print('\n开始无点击验证：鼠标会依次移动到已保存位置。')
-    for label,r,p in [('Position10',sr,p10),('Material10',sr,m10),('Position20',sr,p20),('目标Material',tr,target_material),('返回箭头',tr,back)]:
-        print(label,p); pyautogui.moveTo(*p,duration=.7); time.sleep(1)
-    answer=input('所有位置是否正确？输入 YES 确认，否则直接回车：').strip()
-    data=json.loads(CONFIG.read_text(encoding='utf-8')); data['calibration']['user_confirmed']=answer=='YES'
-    CONFIG.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
-    print('校准完成。确认状态:',data['calibration']['user_confirmed'])
-if __name__=='__main__':
-    try: main()
-    except KeyboardInterrupt: print('校准已取消。')
-    except Exception as e: print('校准失败:',e); input('按 Enter 退出...')
+    print('DPI Awareness:',enable_dpi_awareness()); configure_pyautogui(); print_monitors(enumerate_monitors())
+    cfg=AppConfig.load(BASE/'config.json'); setup_logging(BASE/cfg.logs_path)
+    for p in [BASE/'templates'/'README.txt',BASE/'config.json']:
+        if not p.exists(): raise RuntimeError(f'缺少文件: {p}')
+    App(cfg).mainloop()
+if __name__=='__main__': main()
