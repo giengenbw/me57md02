@@ -1,6 +1,24 @@
-# me57md02
+<p align="center">
+  <img src="assets/logo.png" alt="me57md02" width="128" />
+</p>
 
-Internal Windows desktop tool that copies a material number from the SAP screen "Bestellung anlegen" into "Einzelplanung -mehrstufig-" and returns. It runs in dry-run unless the operator turns that off.
+<h1 align="center">me57md02</h1>
+
+<p align="center">Internal Windows desktop tool that copies a material number from the SAP screen &quot;Bestellung anlegen&quot; into &quot;Einzelplanung -mehrstufig-&quot; and returns. It runs in dry-run unless the operator turns that off.</p>
+
+<p align="center">
+  <a href="#readme-en"><img alt="English" src="https://img.shields.io/badge/English-EN-0F766E?style=for-the-badge" /></a>
+  <a href="#readme-de"><img alt="Deutsch" src="https://img.shields.io/badge/Deutsch-DE-0F766E?style=for-the-badge" /></a>
+  <a href="#readme-zh"><img alt="中文" src="https://img.shields.io/badge/%E4%B8%AD%E6%96%87-ZH-0F766E?style=for-the-badge" /></a>
+</p>
+
+<p align="center">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white" />
+  <img alt="version" src="https://img.shields.io/badge/version-n%2Fa-0F172A?style=flat-square" />
+  <img alt="status" src="https://img.shields.io/badge/status-internal-B45309?style=flat-square" />
+</p>
+
+<a id="readme-en"></a>
 
 ## English
 
@@ -81,6 +99,8 @@ Stop with Esc, Ctrl+Shift+Q, the pointer in the top-left corner of the primary d
 - Logs contain position, material, step, and error text. Error screenshots can include anything visible on the virtual desktop. Do not send logs or screenshots outside the team that already handles that SAP data. The program does not store a password; do not put one in `config.json`.
 - This repository has no `LICENSE` file.
 
+<a id="readme-de"></a>
+
 ## Deutsch
 
 ### Überblick
@@ -159,6 +179,8 @@ Anhalten mit Esc, Strg+Umschalt+Q, dem Zeiger in der linken oberen Ecke des Haup
 - Beim Blättern wird jede sichtbare Position kopiert. Eine Zeile gilt nur, wenn der kopierte Wert der erwarteten Position entspricht. Verbundene Zellen, variable Zeilenhöhe oder eine von SAP verweigerte Kopie beenden den Lauf.
 - Protokolle enthalten Position, Material, Schritt und Fehlertext. Fehleraufnahmen können alles zeigen, was auf dem virtuellen Desktop sichtbar ist. Protokolle und Aufnahmen nicht außerhalb des Teams weitergeben, das diese SAP-Daten bereits bearbeitet. Das Programm speichert kein Kennwort; keines in `config.json` eintragen.
 - Dieses Repository enthält keine `LICENSE`-Datei.
+
+<a id="readme-zh"></a>
 
 ## 中文
 
