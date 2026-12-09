@@ -1,193 +1,240 @@
-# me57md02：SAP Material 安全桌面自动化
+# me57md02
 
-## 1. 项目功能介绍
+Internal Windows desktop tool that copies a material number from the SAP screen "Bestellung anlegen" into "Einzelplanung -mehrstufig-" and returns. It runs in dry-run unless the operator turns that off.
 
-本项目在 Windows 10/11 德语界面的三屏环境中，读取“Bestellung anlegen”表格的 Position 与 Material，把 Material 送到“Einzelplanung -mehrstufig-”，按配置的三次 Enter，并点击返回箭头。默认是 **Dry-run**，正式运行前必须校准、验证并人工修改配置。
+## English
 
-它不会登录、绕过权限或验证码，不会保存采购订单，不会修改数量、价格、交期、工厂，也不会自动确认未知弹窗。通用桌面自动化无法保证识别所有 SAP 主题、Business Client、浏览器或企业弹窗，因此异常即停，且必须人工监督。
+### Overview
 
-> 请先在测试环境或无业务影响的场景中验证。本程序通过模拟鼠标和键盘操作 SAP，错误的坐标、窗口状态或页面延迟可能导致误操作。运行期间请保持人工监督。
+me57md02 is an attended desktop automation for a German Windows UI. The operator opens the source screen (the create-purchase-order window used from ME57, matched by the title keyword `Bestellung anlegen`) and the target screen (MD02 multi-level single-item planning, matched by `Einzelplanung` and `mehrstufig`). The program reads Position and Material from the source table, pastes Material into the target field, sends Enter the configured number of times (default 3), and clicks the back arrow.
 
-## 2. 自动化流程
+It does not log on, bypass authorizations or a captcha, save a purchase order, or change quantity, price, delivery date, or plant. It does not confirm unknown dialogs. A wrong coordinate, a delayed screen, or an unexpected popup can still cause a wrong click, so a person must watch the run. Prove it in a test client or another session with no business effect before any real use.
 
-1. 激活源页面，验证 Position 10。
-2. 点击 Material 单元格，用 Ctrl+C 从剪贴板读取，保留前导零并验证格式。
-3. 激活目标页面或已校准标签。
-4. 找到 Material 输入框，Ctrl+A、Backspace、Ctrl+V。
-5. 按第一次 Enter，等待画面稳定；按第二次 Enter并等待；按第三次 Enter并等待。
-6. 优先模板识别返回箭头，失败时使用窗口相对校准坐标。
-7. 验证返回初始页面。
-8. 返回源页面并处理 Position 20、30……直至配置上限或异常。
-9. 写入日志、错误截图和 CSV 结果。
+### What it does
 
-## 3. 为什么不能使用固定绝对坐标
+1. Activate the source window and check Position 10.
+2. Copy the Material cell with Ctrl+C. The value stays a string so leading zeros remain, and it must match `material_regex` (default `^\d{5,18}$`).
+3. Activate the target window, or the calibrated tab when `same_window_tabs` is true.
+4. Clear the Material field and paste. Then send Enter, waiting until the screen is stable or until the fallback delay in `enter_waits`.
+5. Find the back arrow by template, or use the calibrated point relative to the window.
+6. Return to the source window and continue with the next position until `max_items`, `max_position`, a missing-row limit, or an error.
+7. Write `logs/automation.log`, `logs/results.csv`, and, on error, a full virtual-desktop screenshot under `logs/screenshots`.
 
-Windows 将所有屏幕组成一个“虚拟桌面”。主屏左侧或上方的屏幕会出现负 X/Y；主屏也不一定在最左侧。不同分辨率、窗口移动、窗口未最大化、排列改变和 100%/125%/150% 缩放都会改变桌面坐标。因此本项目保存 `窗口左上角 + 相对坐标`，每次重新找窗口，并在点击前检查坐标仍在目标窗口内。跨屏窗口虽能识别，但建议自动化时让窗口完整放在一块屏幕上。
+Clicks are stored as offsets from the current window origin, not as fixed screen points. The program enables per-monitor DPI awareness on startup and refuses to click outside the target window. `require_layout_match` (default true) stops the run when the monitor layout no longer matches calibration.
 
-## 4. 使用前准备
+Dry-run still sends Ctrl+C so it can read cells. It moves the pointer and prints the plan. It does not click the target field, paste, press Enter, or click Back. `start_dry_run.bat` forces `dry_run` back to true before launch. `start_automation.bat` does not change that flag.
 
-- 打开源页面和目标页面，确认均处于初始、安全状态。
-- 三块屏幕应连接并选择德语 Windows 的“Diese Anzeigen erweitern”。
-- 关闭遮挡 SAP 的窗口；避免 Teams、Outlook 和系统通知覆盖控件。
-- 不要在运行中手动使用鼠标或键盘。
-- 不要以管理员身份运行 SAP 而以普通权限运行脚本。Windows 会阻止低权限程序控制高权限窗口。优先让二者都以普通权限运行。
+### Repository layout
 
-## 5. 从零安装 Python 3.11
+- `main.py` — status window, countdown, start / pause / resume / emergency stop
+- `sap_automation.py` — the screen sequence
+- `calibration.py` — records window-relative points; launched by `start_calibration.bat`
+- `config.json` — switches, window keywords, position list, waits, and coordinates
+- `safety_helper.py`, `window_helper.py`, `monitor_helper.py`, `image_helper.py`
+- `requirements.txt` — pinned Python packages
+- `templates/` — `back_button.png`, `material_field.png`, `source_table_header.png`, plus `templates/README.txt`. The images shipped here are placeholders and do not match a live SAP theme
+- `start_calibration.bat`, `start_dry_run.bat`, `start_automation.bat`
 
-1. 浏览器打开 `https://www.python.org/downloads/windows/`。
-2. 找到 Python 3.11 的 Windows 版本，下载 **Windows installer (64-bit)**。
-3. 双击安装器，务必勾选 **Add Python to PATH**，再点 **Install Now**。
-4. 按 `Win + R`，输入 `cmd`，回车。
-5. 输入 `python --version`，应出现 Python 3.11.x；再输入 `pip --version`。
-6. 若 `python` 打开 Microsoft Store：在 Windows 设置中搜索“App-Ausführungsaliase/App execution aliases”，关闭 `python.exe` 和 `python3.exe` 的商店别名，然后重新打开 CMD。
-7. 若命令不可用，试 `py --version`。仍失败则重新运行安装器，选择 Modify 并确保 PATH 相关选项启用，或卸载后重装。企业电脑受管控时请联系 IT，不要绕过策略。
+### Requirements
 
-## 6. 下载和解压项目
+- Windows 10 or 11 with the German UI strings used by the window titles above. The project notes target Python 3.11. `requirements.txt` pins PyAutoGUI, Pyperclip, Pillow, OpenCV, NumPy, MSS, screeninfo, PyGetWindow, keyboard, pywin32 (Windows only), and pytesseract.
+- The same integrity level for SAP and for this program. A standard-rights process cannot drive an elevated SAP window. Do not raise this tool to administrator to work around that.
+- SAP GUI Scripting is not used. If the site can enable it, a script against control ids is a safer alternative to image clicks; this repository does not include that script.
+- Tesseract is optional and only used when `ocr_enabled` is true. The default is false. OCR results below `ocr_min_confidence` stop the run.
 
-推荐解压到个人可写目录，如 `C:\Users\你的用户名\Documents\me57md02`。不要放在 `C:\Program Files`，因为该目录通常需要管理员权限。右键 ZIP，选择“Alle extrahieren/全部解压”。在资源管理器地址栏点击并复制路径。CMD 中输入：
+### Quick start
 
-```bat
-cd /d "C:\Users\你的用户名\Documents\me57md02"
-```
-
-## 7. 创建虚拟环境
+Install Python 3.11 for Windows and enable **Add Python to PATH**. If `python` opens the Microsoft Store, turn off the `python.exe` and `python3.exe` app execution aliases, or call `py`. Unpack the project in a user-writable folder, not under `C:\Program Files`.
 
 ```bat
+cd /d "C:\path\to\me57md02"
 python -m venv .venv
 .venv\Scripts\activate
-```
-
-若只能使用 `py`：
-
-```bat
-py -m venv .venv
-.venv\Scripts\activate
-```
-
-成功后命令行左侧出现 `(.venv)`。虚拟环境把本项目依赖与其他程序隔离。
-
-## 8. 安装依赖
-
-```bat
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-库用途：PyAutoGUI 控制鼠标键盘及 failsafe；Pyperclip 读写剪贴板；Pillow 处理图片；OpenCV 与 NumPy 做模板匹配；MSS 截取含负坐标的多屏区域；screeninfo 枚举显示器；PyGetWindow 查找和激活窗口；keyboard 监听 F8、Esc 与 Ctrl+Shift+Q；pywin32 提供 Windows 兼容支持；pytesseract 是可选 OCR 的 Python 接口；ctypes 与 tkinter 属于 Python 标准库。
-
-常见安装问题：
-
-- `pip` 不是命令：使用 `python -m pip install -r requirements.txt`。
-- 没权限：确认项目在个人目录并使用虚拟环境，不要擅自提升管理员权限。
-- 公司代理、SSL、杀毒软件拦截：联系 IT 获取批准的 Python 包源或离线安装流程，不要关闭企业安全控制。
-- OpenCV 或 pywin32 失败：确认使用 64 位 Python 3.11，升级 pip 后重试；仍失败联系 IT。
-- OCR 还要求单独安装 Tesseract OCR。默认 `ocr_enabled=false`，因此不是必需项。
-
-## 9. Windows 三屏检查与 DPI 缩放
-
-打开 Windows **Einstellungen > System > Anzeige**：点击“Identifizieren”查看 1、2、3；拖动图块使排列与实体一致；选择“Diese Anzeigen erweitern”；逐块查看“Skalierung”和“Anzeigeauflösung”。Samsung SMS24A450 应核对为 1920×1200，并在“Erweiterte Anzeige”中核对 60 Hz。
-
-显示缩放把逻辑 UI 尺寸放大到 125% 或 150%。若进程不是 DPI-aware，Windows 会虚拟化坐标，导致 PyAutoGUI 截图和点击不一致。本项目启动最早阶段调用 Per-Monitor V2 DPI Awareness API，并逐级回退。仍建议参与自动化的屏幕临时设为 100%，注销/登录后重新校准。若企业策略不允许改缩放，请保持现状，运行校准，并且屏幕布局、分辨率或缩放一旦变化就重新校准。
-
-## 10. 首次校准
-
-双击 `start_calibration.bat`，或在已激活虚拟环境的 CMD 中运行：
+Before calibration: open both SAP screens in their starting state, use "Diese Anzeigen erweitern" if several monitors are attached, and close windows that cover SAP. The original notes were written for three displays and recommend 100 percent scaling. If policy forbids that change, keep scaling fixed and recalibrate whenever layout, resolution, or scaling changes.
 
 ```bat
 python calibration.py
 ```
 
-按提示依次把鼠标放到以下中心并按 F8：Position 10 的 Position 单元格、Position 10 的 Material 单元格、Position 20 的 Position 单元格、源页面标签、目标 Material 输入框、SAP Logo 左侧返回箭头、目标页面标签。工具用 Position 10/20 的 Y 差计算行高，保存窗口相对坐标、显示器布局、窗口矩形和时间。随后只移动鼠标、不点击，用 `YES` 确认。
+Or double-click `start_calibration.bat`. Place the pointer and press F8 on the Position and Material cells for positions 10 and 20, the source tab, the target Material field, the back arrow to the left of the SAP logo, and the target tab. Confirm the hover check with `YES`. Then check that `calibration.user_confirmed` is true and `row_height` is positive. Do not type coordinates by hand.
 
-若两个页面是同一 Business Client 主窗口的标签，先把 `same_window_tabs` 改为 `true`，并让源标题关键字能唯一识别主窗口。独立窗口保持 `false`。
+Replace the placeholder PNGs in `templates/` with tight captures of the control only, as described in `templates/README.txt`. Recapture after a theme, resolution, or scaling change. The back-arrow image must not include the SAP logo.
 
-## 11. 验证 config.json 与校准
+Run several dry-runs:
 
-用记事本打开 `config.json`。确认 `calibration.user_confirmed` 为 `true`，时间有效，`row_height` 为正数。再次运行校准可覆盖旧坐标。不要手工猜坐标。
+```bat
+start_dry_run.bat
+```
 
-## 12. Dry-run 测试
+Only after those match the expected cells, set `dry_run` to false in `config.json` and start `start_automation.bat`. The window asks for confirmation and counts down (`countdown_seconds`, default 10). With `step_mode` true, each material waits for a person.
 
-双击 `start_dry_run.bat`。它会强制把 `dry_run` 写回 `true`。Dry-run 会查窗口、复制读取单元格、验证 Position/Material、移动鼠标并打印计划，但不会点击目标输入框、不会粘贴、不会按 Enter、不会点击返回。注意：为了读取表格，它会发送 Ctrl+C，这属于只读操作。
+Stop with Esc, Ctrl+Shift+Q, the pointer in the top-left corner of the primary display (PyAutoGUI fail-safe), or the emergency-stop button. One of these can be blocked by security software or by a higher-integrity window, so do not rely on a single method.
 
-观察 Position 10/20/30 是否匹配，鼠标是否到正确单元格、目标输入框和返回箭头，窗口标题是否唯一。若有任何偏差，不要正式运行。
+### Notes
 
-## 13. 正式运行
+- Default processing uses the `positions` list while `auto_read` is false. With `auto_read` true, positions run from `start_position` by `position_step` up to `max_position` (defaults 10, 10, and 200) and stop after `consecutive_missing_limit` misses. `max_items` defaults to 20.
+- Scrolling copies each visible Position and accepts a row only when the copied value equals the expected position. Merged cells, variable row height, or a copy that SAP refuses will stop the run.
+- Logs contain position, material, step, and error text. Error screenshots can include anything visible on the virtual desktop. Do not send logs or screenshots outside the team that already handles that SAP data. The program does not store a password; do not put one in `config.json`.
+- This repository has no `LICENSE` file.
 
-先完成多次 Dry-run 和测试环境验证。用记事本把 `dry_run` 改为 `false`；双击 `start_automation.bat`。BAT 不会自动关闭 Dry-run，只有用户主动改配置才会正式执行。GUI 还会弹出风险确认并倒计时 10 秒。必须全程监督。
+## Deutsch
 
-## 14. 紧急停止
+### Überblick
 
-- 按 `Esc`。
-- 按 `Ctrl+Shift+Q`。
-- 把鼠标快速移到 **主屏幕左上角**，触发 PyAutoGUI failsafe。
-- 点击 GUI 红色“紧急停止”。
+me57md02 ist eine beaufsichtigte Desktop-Automatisierung für eine deutsche Windows-Oberfläche. Die bedienende Person öffnet die Quellseite (das Fenster „Bestellung anlegen“, wie es aus ME57 verwendet wird, erkannt am Titelstichwort `Bestellung anlegen`) und die Zielseite (mehrstufige Einzelplanung MD02, erkannt an `Einzelplanung` und `mehrstufig`). Das Programm liest Position und Material aus der Quelltabelle, fügt Material ins Zielfeld ein, sendet Enter in der konfigurierten Anzahl (Vorgabe 3) und klickt den Rückwärtspfeil.
 
-热键可能被企业安全软件或高权限窗口限制，因此不能只依赖一种停止方式。
+Es meldet sich nicht an, umgeht keine Berechtigung und kein Captcha, sichert keine Bestellung und ändert weder Menge, Preis, Liefertermin noch Werk. Unbekannte Dialoge werden nicht bestätigt. Eine falsche Koordinate, eine verzögerte Seite oder ein unerwartetes Fenster kann trotzdem einen Fehlklick auslösen. Eine Person muss den Lauf beobachten. Vor einem echten Einsatz ist der Ablauf in einem Testmandanten oder einer Sitzung ohne Geschäftswirkung nachzuweisen.
 
-## 15. config.json 逐项说明
+### Funktionsumfang
 
-- `dry_run`：默认 true；false 才允许真实目标操作。
-- `step_mode`：每个 Material 正式处理前人工确认。
-- `countdown_seconds`：启动倒计时，推荐 10。
-- `source_window_keywords` / `target_window_keywords`：窗口标题必须包含的关键字；应保证唯一。
-- `same_window_tabs`：同一主窗口标签模式。
-- `positions`：手工 Position 列表。
-- `auto_read`：false 使用列表；true 从起始值按步长生成。
-- `start_position` / `position_step` / `max_position`：推荐 10、10、200。
-- `max_items`：最大处理数量，默认 20。
-- `material_regex`：默认仅 5 至 18 位数字，Material 始终是字符串并保留前导零。
-- `read_retries`：失败后的额外重试上限；默认 2。
-- `consecutive_missing_limit`：自动模式连续缺失终止阈值，默认 2。
-- `enter_count`：默认 3。
-- `enter_waits`：三次 Enter 的备用等待秒数。
-- `page_timeout` / `stable_seconds`：状态检测超时和稳定持续时间。
-- `click_pre_delay` / `item_delay`：点击前及每项目完成后延迟。
-- `template_matching` / `template_threshold`：是否模板匹配及最低置信度。
-- `ocr_enabled` / `ocr_min_confidence` / `tesseract_cmd`：可选 OCR、最低置信度和程序路径。
-- `logs_path` / `screenshots_path` / `results_csv`：相对项目目录的输出位置。
-- `coordinates`：全部为窗口相对坐标，只应由校准工具写入。
-- `calibration`：行高、时间、窗口、显示器布局和确认状态。
-- `back_search_region`：目标窗口左上方返回箭头模板搜索区域 `[x,y,w,h]`。
-- `source_cell_capture_size`：OCR 截取宽高。
-- `scroll_amount` / `max_scroll_attempts`：滚轮方向/幅度和最大滚动次数。每次滚动后程序逐行复制 Position，只有与期望值完全相同才读取同一行 Material。
-- `require_layout_match`：显示器布局变化时拒绝运行，推荐 true。
-- `move_only_in_dry_run`：保留的安全意图字段，Dry-run 始终只移动不执行目标点击。
+1. Quellfenster aktivieren und Position 10 prüfen.
+2. Die Materialzelle mit Strg+C kopieren. Der Wert bleibt eine Zeichenkette, damit führende Nullen erhalten bleiben, und muss `material_regex` entsprechen (Vorgabe `^\d{5,18}$`).
+3. Zielfenster aktivieren oder, wenn `same_window_tabs` wahr ist, die kalibrierte Registerkarte.
+4. Das Materialfeld leeren und einfügen. Danach Enter senden und warten, bis die Seite stabil ist oder die Ersatzwartezeit in `enter_waits` abgelaufen ist.
+5. Den Rückwärtspfeil per Vorlage suchen oder den kalibrierten Punkt relativ zum Fenster verwenden.
+6. Zum Quellfenster zurückkehren und mit der nächsten Position fortfahren, bis `max_items`, `max_position`, die Grenze fehlender Zeilen oder ein Fehler erreicht ist.
+7. `logs/automation.log`, `logs/results.csv` und bei einem Fehler eine Aufnahme des gesamten virtuellen Desktops unter `logs/screenshots` schreiben.
 
-## 16. 添加模板图片
+Klicks werden als Abstand vom aktuellen Fensterursprung gespeichert, nicht als feste Bildschirmpunkte. Das Programm setzt beim Start die DPI-Wahrnehmung je Monitor und klickt nicht außerhalb des Zielfensters. `require_layout_match` (Vorgabe wahr) bricht ab, wenn die Monitoranordnung nicht mehr zur Kalibrierung passt.
 
-使用 Windows 截图工具 `Win+Shift+S`，只框选控件本身，避免空白和敏感数据，保存 PNG 到 `templates`，文件名必须是 `back_button.png`、`material_field.png`、`source_table_header.png`。当前包内是占位图片，不会匹配。缩放、分辨率、SAP 主题、浏览器缩放或界面变化后应重截。返回箭头模板不得包含 SAP Logo，以降低误点风险。
+Der Trockenlauf sendet weiterhin Strg+C, damit Zellen gelesen werden können. Er bewegt den Zeiger und gibt den Plan aus. Er klickt das Zielfeld nicht, fügt nicht ein, drückt kein Enter und klickt nicht Zurück. `start_dry_run.bat` setzt `dry_run` vor dem Start auf wahr. `start_automation.bat` ändert dieses Kennzeichen nicht.
 
-## 17. OCR 备用方式
+### Repository-Struktur
 
-Ctrl+C 是首选。OCR 仅在安装 Tesseract OCR、配置 `tesseract_cmd` 并设置 `ocr_enabled=true` 后启用。识别结果必须满足数字正则且置信度达到阈值，否则停止。程序不会偷偷接受低置信度结果。OCR 对字体、缩放、抗锯齿很敏感，应先用测试数据验证。
+- `main.py` — Statusfenster, Countdown, Start / Pause / Fortsetzen / Not-Aus
+- `sap_automation.py` — die Bildschirmfolge
+- `calibration.py` — zeichnet fensterrelative Punkte auf; Start über `start_calibration.bat`
+- `config.json` — Schalter, Fenstertitel, Positionsliste, Wartezeiten und Koordinaten
+- `safety_helper.py`, `window_helper.py`, `monitor_helper.py`, `image_helper.py`
+- `requirements.txt` — festgeschriebene Python-Pakete
+- `templates/` — `back_button.png`, `material_field.png`, `source_table_header.png` sowie `templates/README.txt`. Die mitgelieferten Bilder sind Platzhalter und treffen kein lebendes SAP-Thema
+- `start_calibration.bat`, `start_dry_run.bat`, `start_automation.bat`
 
-## 18. 常见问题排查
+### Voraussetzungen
 
-- 点击偏移、错误屏幕、负坐标：确认 DPI、排列、窗口位置未变，重新校准。负坐标本身正常。
-- 125% 缩放：尽量改为 100% 后注销登录并校准；不能改则保持缩放固定并校准。
-- 找不到窗口：修改标题关键字；确保目标唯一、未最小化、权限级别一致。
-- Ctrl+C 读不到：先手工确认单元格可复制；允许最多两次重试；可配置 OCR，但低置信度必停。
-- 前导零丢失：不要把 Material 转成数字；程序全程使用字符串。
-- SAP 加载慢、Enter 太快：提高 `page_timeout` 和 `enter_waits`。状态检测失败才使用备用等待。
-- 返回按钮/模板失败：重截紧凑模板或重新校准返回箭头；最多重试一次。
-- Position 40 不可见或滚动错行：程序会在每次滚动后逐行复制并验证 Position；达到 `max_scroll_attempts` 仍找不到就停止。若表格有合并行、可变行高或固定列失效，请人工滚动并重新校准。
-- 杀毒软件拦截、BAT 不能运行：不要绕过策略；在 CMD 中运行对应 Python 命令并联系 IT。
-- 中文路径问题：多数库支持；若第三方 OCR 有问题，改用短英文路径如 `C:\Tools\me57md02`。
-- 突然停止：查看 `logs\automation.log`、`logs\results.csv` 和 `logs\screenshots`。
-- 恢复默认配置：从原 ZIP 复制新的 `config.json`，然后必须重新校准。
+- Windows 10 oder 11 mit den deutschen Oberflächentexten der oben genannten Fenstertitel. Die Projektnotizen zielen auf Python 3.11. `requirements.txt` legt PyAutoGUI, Pyperclip, Pillow, OpenCV, NumPy, MSS, screeninfo, PyGetWindow, keyboard, pywin32 (nur Windows) und pytesseract fest.
+- Dieselbe Integritätsebene für SAP und für dieses Programm. Ein Prozess mit Standardrechten kann ein erhöhtes SAP-Fenster nicht steuern. Dieses Werkzeug nicht deshalb als Administrator starten.
+- SAP GUI Scripting wird nicht verwendet. Wenn der Standort es freigeben kann, ist ein Skript auf Steuerelement-IDs die sicherere Alternative zu Bildklicks; dieses Repository enthält dieses Skript nicht.
+- Tesseract ist optional und wird nur bei `ocr_enabled` wahr verwendet. Die Vorgabe ist falsch. OCR-Ergebnisse unter `ocr_min_confidence` beenden den Lauf.
 
-## 19. 日志与隐私
+### Schnellstart
 
-日志包含时间、Position、Material、步骤、窗口相关错误、结果和等待信息；CSV 包含 Position、Material、起止时间、状态、错误原因。错误时保存全虚拟桌面截图，截图可能含敏感 SAP 数据。不要随意发送日志或截图。程序不记录密码，但全屏错误截图可能无意捕获其他窗口，请在运行前关闭敏感内容。
+Python 3.11 für Windows installieren und **Add Python to PATH** aktivieren. Öffnet `python` den Microsoft Store, die App-Ausführungsaliase für `python.exe` und `python3.exe` ausschalten oder `py` verwenden. Das Projekt in einen vom Benutzer beschreibbaren Ordner entpacken, nicht unter `C:\Program Files`.
 
-## 20. 安全注意事项
+```bat
+cd /d "C:\path\to\me57md02"
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
 
-首次只运行 Dry-run；先在测试环境验证；不要无人值守；运行时不要碰鼠标键盘；不要关闭紧急停止；不要把密码写入配置；不要自动确认未知弹窗；若任何流程可能修改业务数据，立即停止并联系 SAP 管理员。程序不需要管理员权限，也不应绕过登录、权限、验证码或企业安全限制。
+Vor der Kalibrierung beide SAP-Bilder im Ausgangszustand öffnen, bei mehreren Monitoren „Diese Anzeigen erweitern“ verwenden und Fenster schließen, die SAP verdecken. Die ursprünglichen Notizen wurden für drei Bildschirme geschrieben und empfehlen 100 Prozent Skalierung. Verbietet die Richtlinie diese Änderung, die Skalierung fest lassen und bei jeder Änderung von Anordnung, Auflösung oder Skalierung neu kalibrieren.
 
-## 21. 已知限制和安全备用方案
+```bat
+python calibration.py
+```
 
-桌面图像自动化无法通用读取浏览器输入框的实际值，代码只能验证剪贴板待粘贴值并依赖页面模板/状态；高风险环境应优先请 SAP 管理员启用并审核 SAP GUI Scripting，用控件 ID 读取值。表格滚动后会逐行复制 Position 并严格匹配，不会只按固定像素猜行；遇到可变行高、合并单元格或复制受限时会停止，人工滚动并重新校准是安全备用方案。未知弹窗没有通用、可靠且无副作用的探测方法，本项目不会自动确认。
+Oder `start_calibration.bat` doppelklicken. Den Zeiger setzen und F8 drücken auf den Positions- und Materialzellen der Positionen 10 und 20, der Quellregisterkarte, dem Ziel-Materialfeld, dem Rückwärtspfeil links vom SAP-Logo und der Zielregisterkarte. Die Schwebprüfung mit `YES` bestätigen. Danach prüfen, dass `calibration.user_confirmed` wahr ist und `row_height` positiv. Koordinaten nicht von Hand eintragen.
 
-## 22. 卸载
+Die Platzhalter-PNGs in `templates/` durch enge Ausschnitte nur des Steuerelements ersetzen, wie in `templates/README.txt` beschrieben. Nach Thema, Auflösung oder Skalierung neu aufnehmen. Das Bild des Rückwärtspfeils darf das SAP-Logo nicht enthalten.
 
-先关闭程序。删除 `.venv` 可移除项目依赖；删除整个 `me57md02` 可移除代码、配置、日志和截图。若要卸载 Python，在 Windows“Apps/Installierte Apps”中卸载对应 Python 版本。删除 Python 可能影响电脑上其他 Python 程序，请先向 IT 或其他使用者确认。
+Mehrere Trockenläufe:
+
+```bat
+start_dry_run.bat
+```
+
+Erst wenn diese die erwarteten Zellen treffen, `dry_run` in `config.json` auf false setzen und `start_automation.bat` starten. Das Fenster verlangt eine Bestätigung und zählt herunter (`countdown_seconds`, Vorgabe 10). Bei `step_mode` wahr wartet jedes Material auf eine Person.
+
+Anhalten mit Esc, Strg+Umschalt+Q, dem Zeiger in der linken oberen Ecke des Hauptbildschirms (PyAutoGUI-Failsafe) oder der Not-Aus-Schaltfläche. Eines davon kann durch Sicherheitssoftware oder ein Fenster höherer Integrität blockiert sein. Nicht nur ein Verfahren vorsehen.
+
+### Hinweise
+
+- Solange `auto_read` falsch ist, gilt die Liste `positions`. Bei `auto_read` wahr laufen die Positionen von `start_position` in Schritten `position_step` bis `max_position` (Vorgaben 10, 10 und 200) und enden nach `consecutive_missing_limit` Fehlversuchen. `max_items` ist vorgabemäßig 20.
+- Beim Blättern wird jede sichtbare Position kopiert. Eine Zeile gilt nur, wenn der kopierte Wert der erwarteten Position entspricht. Verbundene Zellen, variable Zeilenhöhe oder eine von SAP verweigerte Kopie beenden den Lauf.
+- Protokolle enthalten Position, Material, Schritt und Fehlertext. Fehleraufnahmen können alles zeigen, was auf dem virtuellen Desktop sichtbar ist. Protokolle und Aufnahmen nicht außerhalb des Teams weitergeben, das diese SAP-Daten bereits bearbeitet. Das Programm speichert kein Kennwort; keines in `config.json` eintragen.
+- Dieses Repository enthält keine `LICENSE`-Datei.
+
+## 中文
+
+### 概述
+
+me57md02 是在德文 Windows 界面上、必须有人值守的桌面自动化。操作者先打开源画面（从 ME57 进入的“创建采购订单”窗口，标题关键字为 `Bestellung anlegen`）和目标画面（MD02 多级单项计划，标题关键字为 `Einzelplanung` 和 `mehrstufig`）。程序从源表格读取 Position 和 Material，把 Material 粘贴到目标字段，按配置次数按 Enter（默认 3 次），再点击返回箭头。
+
+它不会登录，不会绕过权限或验证码，不会保存采购订单，也不会修改数量、价格、交期或工厂。它不会自动确认未知弹窗。坐标错误、画面延迟或意外窗口仍可能造成误点，因此运行期间必须有人监督。在任何正式使用之前，先在测试客户端或没有业务影响的会话中验证。
+
+### 功能
+
+1. 激活源窗口并核对 Position 10。
+2. 用 Ctrl+C 复制 Material 单元格。数值始终按字符串处理以保留前导零，并且必须匹配 `material_regex`（默认 `^\d{5,18}$`）。
+3. 激活目标窗口；当 `same_window_tabs` 为 true 时，改为已校准的标签。
+4. 清空 Material 字段并粘贴。然后按 Enter，等到画面稳定，或等到 `enter_waits` 中的备用延时结束。
+5. 优先用模板寻找返回箭头，失败时使用相对窗口的校准点。
+6. 回到源窗口，处理下一行，直到达到 `max_items`、`max_position`、连续缺失上限或出错。
+7. 写入 `logs/automation.log`、`logs/results.csv`；出错时在 `logs/screenshots` 保存整幅虚拟桌面截图。
+
+点击坐标保存为相对当前窗口原点的偏移，而不是固定屏幕点。程序启动时启用按监视器的 DPI 感知，并且不会点击目标窗口以外的位置。`require_layout_match`（默认 true）在显示器布局与校准时不一致时拒绝运行。
+
+演练模式仍会发送 Ctrl+C 以读取单元格。它会移动鼠标并打印计划，但不会点击目标输入框、不会粘贴、不会按 Enter、也不会点击返回。`start_dry_run.bat` 会在启动前把 `dry_run` 写回 true。`start_automation.bat` 不会改这个开关。
+
+### 仓库结构
+
+- `main.py` — 状态窗口、倒计时，以及开始、暂停、继续和紧急停止
+- `sap_automation.py` — 画面步骤
+- `calibration.py` — 记录相对窗口的坐标；由 `start_calibration.bat` 启动
+- `config.json` — 开关、窗口关键字、位置列表、等待时间和坐标
+- `safety_helper.py`、`window_helper.py`、`monitor_helper.py`、`image_helper.py`
+- `requirements.txt` — 固定版本的 Python 包
+- `templates/` — `back_button.png`、`material_field.png`、`source_table_header.png` 以及 `templates/README.txt`。随附图片是占位图，不能匹配实际 SAP 主题
+- `start_calibration.bat`、`start_dry_run.bat`、`start_automation.bat`
+
+### 环境要求
+
+- Windows 10 或 11，并使用上述窗口标题中的德文界面文字。项目说明面向 Python 3.11。`requirements.txt` 固定了 PyAutoGUI、Pyperclip、Pillow、OpenCV、NumPy、MSS、screeninfo、PyGetWindow、keyboard、pywin32（仅 Windows）和 pytesseract。
+- SAP 与本程序必须处于同一完整性级别。普通权限进程无法控制以管理员身份运行的 SAP 窗口。不要为此把本工具提升为管理员。
+- 本程序不使用 SAP GUI Scripting。如果现场可以启用它，针对控件 ID 的脚本比图像点击更稳妥；本仓库不包含该脚本。
+- Tesseract 是可选项，仅在 `ocr_enabled` 为 true 时使用。默认是 false。OCR 置信度低于 `ocr_min_confidence` 时会停止。
+
+### 快速开始
+
+安装 Windows 版 Python 3.11，并勾选 **Add Python to PATH**。如果 `python` 打开的是 Microsoft Store，请关闭 `python.exe` 和 `python3.exe` 的应用执行别名，或改用 `py`。把项目解压到用户可写目录，不要放在 `C:\Program Files`。
+
+```bat
+cd /d "C:\path\to\me57md02"
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+校准前：两个 SAP 画面都处于初始状态；多显示器时使用“Diese Anzeigen erweitern”；关掉挡住 SAP 的窗口。原始说明按三块屏幕编写，并建议暂时使用 100% 缩放。若策略不允许修改缩放，就保持缩放不变，并在排列、分辨率或缩放变化后重新校准。
+
+```bat
+python calibration.py
+```
+
+或双击 `start_calibration.bat`。把鼠标依次放到 Position 10 和 20 的 Position 与 Material 单元格、源页面标签、目标 Material 输入框、SAP Logo 左侧返回箭头、目标页面标签上，并按 F8。悬停检查时输入 `YES`。然后确认 `calibration.user_confirmed` 为 true，且 `row_height` 为正数。不要手工填写坐标。
+
+按 `templates/README.txt` 的要求，用只包含控件本身的截图替换 `templates/` 中的占位 PNG。主题、分辨率或缩放变化后重新截取。返回箭头图片不得包含 SAP Logo。
+
+多次演练：
+
+```bat
+start_dry_run.bat
+```
+
+只有演练与预期单元格一致后，才把 `config.json` 中的 `dry_run` 改为 false，再运行 `start_automation.bat`。窗口会要求确认并倒计时（`countdown_seconds`，默认 10）。`step_mode` 为 true 时，每个 Material 都等待人工确认。
+
+可用 Esc、Ctrl+Shift+Q、把鼠标快速移到主屏幕左上角（PyAutoGUI failsafe）或界面上的紧急停止按钮中止。企业安全软件或更高完整性的窗口可能挡住其中某一种方式，因此不能只依赖一种停止方法。
+
+### 说明
+
+- `auto_read` 为 false 时使用 `positions` 列表。为 true 时，从 `start_position` 按 `position_step` 递增到 `max_position`（默认 10、10 和 200），并在连续缺失达到 `consecutive_missing_limit` 后停止。`max_items` 默认 20。
+- 滚动后会逐行复制可见的 Position，只有复制值与期望 Position 完全相同才读取同一行的 Material。合并单元格、可变行高，或 SAP 拒绝复制时，程序会停止。
+- 日志包含 Position、Material、步骤和错误文本。错误截图可能含有虚拟桌面上的任何可见内容。不要把日志或截图发给原本无权接触这些 SAP 数据的人。程序不保存密码；不要把密码写入 `config.json`。
+- 本仓库没有 `LICENSE` 文件。
